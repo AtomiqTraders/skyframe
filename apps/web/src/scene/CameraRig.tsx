@@ -2,6 +2,7 @@ import { useMemo, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { useFlightStore } from "../store/flightStore";
+import { useSettingsStore } from "../store/settingsStore";
 
 interface CameraRigProps {
   droneRef: RefObject<THREE.Group | null>;
@@ -24,6 +25,12 @@ export function CameraRig({ droneRef }: CameraRigProps) {
   );
 
   useFrame(({ camera }, delta) => {
+    const fov = useSettingsStore.getState().fov;
+    if (camera instanceof THREE.PerspectiveCamera && camera.fov !== fov) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
+
     const drone = droneRef.current;
     if (!drone) return;
 
