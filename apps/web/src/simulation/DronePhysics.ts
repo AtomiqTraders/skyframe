@@ -38,6 +38,11 @@ export class DronePhysicsEngine {
   private batteryPct = 100;
   private currentWind: WindVector = { x: 0, y: 0, z: 0 };
 
+  private readonly prevPos = new THREE.Vector3(0, 0.2, 0);
+  private readonly currPos = new THREE.Vector3(0, 0.2, 0);
+  private readonly prevQuat = new THREE.Quaternion();
+  private readonly currQuat = new THREE.Quaternion();
+
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpInvQuat = new THREE.Quaternion();
@@ -55,23 +60,20 @@ export class DronePhysicsEngine {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = FIXED_DT;
 
-    // 1. Terrain trimesh collider synced with Three.js terrain geometry
     const terrain = buildTerrainMeshData();
     const terrainDesc = RAPIER.ColliderDesc.trimesh(
       terrain.vertices,
       terrain.indices
     )
-      .setFriction(0.92)
-      .setRestitution(0.08);
+      .setFriction(0.95)
+      .setRestitution(0.02);
     this.world.createCollider(terrainDesc);
 
-    // 2. Safety floor below terrain bounds
     const floorDesc = RAPIER.ColliderDesc.cuboid(1000, 0.5, 1000)
       .setTranslation(0, -2.5, 0)
-      .setFriction(0.9);
+      .setFriction(0.95);
     this.world.createCollider(floorDesc);
 
-    // 3. Static world structures (hangar, ATC tower, outposts, gates, turbine masts)
     for (const box of getAllStaticColliders()) {
       const staticDesc = RAPIER.ColliderDesc.cuboid(
         box.halfExtents[0],
@@ -80,22 +82,21 @@ export class DronePhysicsEngine {
       )
         .setTranslation(box.position[0], box.position[1], box.position[2])
         .setFriction(0.8)
-        .setRestitution(0.15);
+        .setRestitution(0.08);
       this.world.createCollider(staticDesc);
     }
 
-    // 4. Drone dynamic rigid body
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(0, 0.2, 0)
-      .setLinearDamping(0.06)
-      .setAngularDamping(0.25)
+      .setLinearDamping(0.12)
+      .setAngularDamping(1.4)
       .setCanSleep(false);
     this.body = this.world.createRigidBody(bodyDesc);
 
     const colDesc = RAPIER.ColliderDesc.cuboid(0.22, 0.08, 0.22)
       .setMass(spec.massKg)
-      .setFriction(0.85)
-      .setRestitution(0.08);
+      .setFriction(0.92)
+      .setRestitution(0.02);
     this.collider = this.world.createCollider(colDesc, this.body);
   }
 
@@ -116,6 +117,10 @@ export class DronePhysicsEngine {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.body.resetForces(true);
     this.body.resetTorques(true);
+    this.prevPos.set(0, 0.2, 0);
+    this.currPos.set(0, 0.2, 0);
+    this.prevQuat.identity();
+    this.currQuat.identity();
     this.accumulator = 0;
     this.batteryPct = 100;
   }
@@ -132,9 +137,20 @@ export class DronePhysicsEngine {
     const gustStrength = WEATHER_PRESETS[weatherPreset].gustStrength;
 
     while (this.accumulator >= FIXED_DT) {
+      const tBefore = this.body.translation();
+      const rBefore = this.body.rotation();
+      this.prevPos.set(tBefore.x, tBefore.y, tBefore.z);
+      this.prevQuat.set(rBefore.x, rBefore.y, rBefore.z, rBefore.w);
+
       this.simTime += FIXED_DT;
       this.currentWind = this.computeDynamicWind(baseWind, gustStrength);
       this.stepSub(input, this.currentWind);
+
+      const tAfter = this.body.translation();
+      const rAfter = this.body.rotation();
+      this.currPos.set(tAfter.x, tAfter.y, tAfter.z);
+      this.currQuat.set(rAfter.x, rAfter.y, rAfter.z, rAfter.w);
+
       this.accumulator -= FIXED_DT;
     }
 
@@ -162,6 +178,7 @@ export class DronePhysicsEngine {
   }
 
   private stepSub(input: ControlInput, wind: WindVector): void {
+    const pos = this.body.translation();
     const rot = this.body.rotation();
     const vel = this.body.linvel();
     const ang = this.body.angvel();
@@ -179,6 +196,10 @@ export class DronePhysicsEngine {
     const voltageFactor = 0.78 + 0.22 * (this.batteryPct / 100);
     const throttle = hasPower ? Math.max(0, Math.min(1, input.throttle)) : 0;
 
+    const groundY = getTerrainHeight(pos.x, pos.z);
+    const agl = pos.y - groundY - 0.08;
+    const onGroundIdle = agl < 0.12 && (!hasPower || throttle < 0.16);
+
     // 1. Thrust along drone's local +Y axis
     if (hasPower && throttle > 0) {
       const thrustN = this.spec.maxThrustN * throttle * voltageFactor;
@@ -186,34 +207,39 @@ export class DronePhysicsEngine {
       this.body.addForce({ x: this.tmpUp.x, y: this.tmpUp.y, z: this.tmpUp.z }, true);
     }
 
-    // 2. Aerodynamic drag + dynamic wind vector
-    this.tmpRelVel.set(vel.x - wind.x, vel.y - wind.y, vel.z - wind.z);
-    const relSpeed = this.tmpRelVel.length();
-    if (relSpeed > 0.0001) {
-      const dragMag =
-        this.spec.dragCoeff * 0.35 + this.spec.dragCoeff * relSpeed * 0.14;
-      this.body.addForce(
-        {
-          x: -this.tmpRelVel.x * dragMag,
-          y: -this.tmpRelVel.y * dragMag,
-          z: -this.tmpRelVel.z * dragMag,
-        },
-        true
-      );
+    // 2. Aerodynamic drag + dynamic wind vector (suppressed when resting idle on ground)
+    if (!onGroundIdle) {
+      this.tmpRelVel.set(vel.x - wind.x, vel.y - wind.y, vel.z - wind.z);
+      const relSpeed = this.tmpRelVel.length();
+      if (relSpeed > 0.0001) {
+        const dragMag =
+          this.spec.dragCoeff * 0.35 + this.spec.dragCoeff * relSpeed * 0.14;
+        this.body.addForce(
+          {
+            x: -this.tmpRelVel.x * dragMag,
+            y: -this.tmpRelVel.y * dragMag,
+            z: -this.tmpRelVel.z * dragMag,
+          },
+          true
+        );
+      }
     }
 
-    // 3. Attitude / Rate torque controller
-    if (hasPower) {
-      const inertiaScale = Math.max(0.025, this.spec.massKg * 0.045);
+    // 3. Critically-damped attitude / rate torque controller
+    if (hasPower && !onGroundIdle) {
+      const inertiaScale = Math.max(0.01, this.spec.massKg * 0.016);
       const resp = 0.6 + this.spec.responsiveness * 1.4;
       const stab = 0.5 + this.spec.stabilization;
+      const maxTorque = 1.2 * Math.max(0.6, this.spec.massKg);
+
+      const clampT = (v: number) => Math.max(-maxTorque, Math.min(maxTorque, v));
 
       let tauX = 0;
       let tauY = 0;
       let tauZ = 0;
 
-      const targetYawRate = -input.yaw * (2.0 + this.spec.responsiveness * 2.6);
-      tauY = (targetYawRate - this.tmpLocalAng.y) * 2.2 * inertiaScale;
+      const targetYawRate = -input.yaw * (1.8 + this.spec.responsiveness * 2.2);
+      tauY = clampT((targetYawRate - this.tmpLocalAng.y) * 3.2 * inertiaScale);
 
       if (input.flightMode === "stabilize") {
         this.tmpEuler.setFromQuaternion(this.tmpQuat, "YXZ");
@@ -221,16 +247,22 @@ export class DronePhysicsEngine {
         const targetPitch = -input.pitch * maxTiltRad;
         const targetRoll = -input.roll * maxTiltRad;
 
-        const kP = 9.5 * stab;
-        const kD = 2.6 * stab;
-        tauX = ((targetPitch - this.tmpEuler.x) * kP - this.tmpLocalAng.x * kD) * inertiaScale;
-        tauZ = ((targetRoll - this.tmpEuler.z) * kP - this.tmpLocalAng.z * kD) * inertiaScale;
+        const kP = 11.0 * stab;
+        const kD = 5.2 * stab;
+        tauX = clampT(
+          ((targetPitch - this.tmpEuler.x) * kP - this.tmpLocalAng.x * kD) *
+            inertiaScale
+        );
+        tauZ = clampT(
+          ((targetRoll - this.tmpEuler.z) * kP - this.tmpLocalAng.z * kD) *
+            inertiaScale
+        );
       } else {
-        const maxRate = 3.2 * resp;
+        const maxRate = 3.0 * resp;
         const targetPitchRate = -input.pitch * maxRate;
         const targetRollRate = -input.roll * maxRate;
-        tauX = (targetPitchRate - this.tmpLocalAng.x) * 2.6 * inertiaScale;
-        tauZ = (targetRollRate - this.tmpLocalAng.z) * 2.6 * inertiaScale;
+        tauX = clampT((targetPitchRate - this.tmpLocalAng.x) * 3.6 * inertiaScale);
+        tauZ = clampT((targetRollRate - this.tmpLocalAng.z) * 3.6 * inertiaScale);
       }
 
       this.tmpTorque.set(tauX, tauY, tauZ).applyQuaternion(this.tmpQuat);
@@ -238,6 +270,14 @@ export class DronePhysicsEngine {
         { x: this.tmpTorque.x, y: this.tmpTorque.y, z: this.tmpTorque.z },
         true
       );
+    } else if (onGroundIdle) {
+      // Dampen residual micro-bounce on the pad
+      if (Math.hypot(vel.x, vel.y, vel.z) < 0.08) {
+        this.body.setLinvel({ x: vel.x * 0.7, y: vel.y * 0.7, z: vel.z * 0.7 }, true);
+      }
+      if (Math.hypot(ang.x, ang.y, ang.z) < 0.25) {
+        this.body.setAngvel({ x: ang.x * 0.6, y: ang.y * 0.6, z: ang.z * 0.6 }, true);
+      }
     }
 
     // 4. Battery drain (4S LiPo model)
@@ -252,12 +292,11 @@ export class DronePhysicsEngine {
   }
 
   getPose(): DronePose {
-    const t = this.body.translation();
-    const r = this.body.rotation();
+    const alpha = Math.max(0, Math.min(1, this.accumulator / FIXED_DT));
     const v = this.body.linvel();
     return {
-      position: this.tmpPos.set(t.x, t.y, t.z),
-      quaternion: this.tmpQuat.set(r.x, r.y, r.z, r.w),
+      position: this.tmpPos.copy(this.prevPos).lerp(this.currPos, alpha),
+      quaternion: this.tmpQuat.copy(this.prevQuat).slerp(this.currQuat, alpha),
       linearVelocity: this.tmpVel.set(v.x, v.y, v.z),
     };
   }
