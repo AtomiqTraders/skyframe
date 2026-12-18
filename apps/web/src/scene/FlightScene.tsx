@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { DronePhysicsEngine } from "../simulation/DronePhysics";
 import { useFlightStore } from "../store/flightStore";
 import { DroneModel } from "./DroneModel";
-import { TestField } from "./TestField";
+import { WorldEnvironment } from "./WorldEnvironment";
 import { CameraRig } from "./CameraRig";
 
 export function FlightScene() {
@@ -51,8 +51,9 @@ export function FlightScene() {
     const engine = engineRef.current;
     if (!engine) return;
 
-    const { input, wind, setTelemetry } = useFlightStore.getState();
-    const telemetry = engine.step(delta, input, wind);
+    const { input, wind, weatherPreset, setTelemetry } =
+      useFlightStore.getState();
+    const telemetry = engine.step(delta, input, wind, weatherPreset);
     const pose = engine.getPose();
 
     if (droneRef.current) {
@@ -69,7 +70,7 @@ export function FlightScene() {
 
   return (
     <>
-      <TestField />
+      <WorldEnvironment />
       <DroneModel groupRef={droneRef} />
       <CameraRig droneRef={droneRef} />
     </>

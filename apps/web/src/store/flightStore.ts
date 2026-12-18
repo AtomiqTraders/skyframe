@@ -6,19 +6,10 @@ import type {
   FlightMode,
   TelemetryFrame,
 } from "@skyframe/shared";
+import { WEATHER_PRESETS, type WeatherPreset } from "../world/worldData";
+import { DRONE_PRESETS } from "../simulation/dronePresets";
 
-export const DEFAULT_DRONE_SPEC: DroneSpec = {
-  id: "sky-5-freestyle",
-  name: "SKY-5 Freestyle",
-  category: "freestyle",
-  massKg: 0.72,
-  maxThrustN: 26,
-  dragCoeff: 0.24,
-  maxTiltDeg: 45,
-  responsiveness: 0.75,
-  stabilization: 0.85,
-  batteryMah: 1500,
-};
+export const DEFAULT_DRONE_SPEC: DroneSpec = DRONE_PRESETS[0];
 
 export interface WindVector {
   x: number;
@@ -29,6 +20,7 @@ export interface WindVector {
 interface FlightState {
   droneSpec: DroneSpec;
   cameraMode: CameraMode;
+  weatherPreset: WeatherPreset;
   wind: WindVector;
   input: ControlInput;
   telemetry: TelemetryFrame;
@@ -39,7 +31,10 @@ interface FlightState {
   toggleArmed: () => void;
   setFlightMode: (mode: FlightMode) => void;
   toggleCameraMode: () => void;
+  setWeatherPreset: (preset: WeatherPreset) => void;
   setWind: (wind: WindVector) => void;
+  selectDronePreset: (id: string) => void;
+  patchDroneSpec: (patch: Partial<DroneSpec>) => void;
   setTelemetry: (frame: TelemetryFrame) => void;
   requestReset: () => void;
 }
@@ -54,7 +49,7 @@ const INITIAL_TELEMETRY: TelemetryFrame = {
   rollDeg: 0,
   batteryPct: 100,
   voltageV: 16.8,
-  windSpeedMs: 0,
+  windSpeedMs: 1.3,
   armed: false,
   flightMode: "stabilize",
 };
@@ -62,7 +57,8 @@ const INITIAL_TELEMETRY: TelemetryFrame = {
 export const useFlightStore = create<FlightState>((set) => ({
   droneSpec: DEFAULT_DRONE_SPEC,
   cameraMode: "chase",
-  wind: { x: 1.2, y: 0, z: -0.6 },
+  weatherPreset: "clear",
+  wind: { ...WEATHER_PRESETS.clear.baseWind },
   input: {
     throttle: 0,
     yaw: 0,
@@ -112,7 +108,25 @@ export const useFlightStore = create<FlightState>((set) => ({
       cameraMode: s.cameraMode === "chase" ? "fpv" : "chase",
     })),
 
+  setWeatherPreset: (preset) =>
+    set({
+      weatherPreset: preset,
+      wind: { ...WEATHER_PRESETS[preset].baseWind },
+    }),
+
   setWind: (wind) => set({ wind }),
+
+  selectDronePreset: (id) =>
+    set((s) => {
+      const found = DRONE_PRESETS.find((p) => p.id === id);
+      if (!found) return s;
+      return { droneSpec: { ...found } };
+    }),
+
+  patchDroneSpec: (patch) =>
+    set((s) => ({
+      droneSpec: { ...s.droneSpec, ...patch },
+    })),
 
   setTelemetry: (frame) => set({ telemetry: frame }),
 

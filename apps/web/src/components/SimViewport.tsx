@@ -1,27 +1,46 @@
+import { useState } from "react";
 import { Canvas } from "@react-three/fiber";
-import { Camera, Power, RotateCcw } from "lucide-react";
+import { Camera, Cloud, Power, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { FlightScene } from "../scene/FlightScene";
 import { useFlightInput } from "../input/useFlightInput";
 import { useFlightStore } from "../store/flightStore";
+import { WEATHER_PRESETS, type WeatherPreset } from "../world/worldData";
 import { TouchControls } from "./TouchControls";
+import { HangarDrawer } from "./HangarDrawer";
+
+const WEATHER_ORDER: WeatherPreset[] = [
+  "clear",
+  "overcast",
+  "windy",
+  "dusk",
+  "night",
+];
 
 export function SimViewport() {
   useFlightInput();
+  const [hangarOpen, setHangarOpen] = useState(false);
 
   const telemetry = useFlightStore((s) => s.telemetry);
   const cameraMode = useFlightStore((s) => s.cameraMode);
+  const weatherPreset = useFlightStore((s) => s.weatherPreset);
   const droneName = useFlightStore((s) => s.droneSpec.name);
   const toggleArmed = useFlightStore((s) => s.toggleArmed);
   const setFlightMode = useFlightStore((s) => s.setFlightMode);
   const toggleCameraMode = useFlightStore((s) => s.toggleCameraMode);
+  const setWeatherPreset = useFlightStore((s) => s.setWeatherPreset);
   const requestReset = useFlightStore((s) => s.requestReset);
+
+  const cycleWeather = () => {
+    const idx = WEATHER_ORDER.indexOf(weatherPreset);
+    setWeatherPreset(WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length]);
+  };
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0A0D12] select-none">
       <Canvas
         shadows
         dpr={[1, 2]}
-        camera={{ fov: 65, near: 0.1, far: 500, position: [0, 1.5, 3.4] }}
+        camera={{ fov: 65, near: 0.1, far: 600, position: [0, 1.5, 3.4] }}
       >
         <FlightScene />
       </Canvas>
@@ -106,6 +125,22 @@ export function SimViewport() {
         </button>
 
         <button
+          onClick={cycleWeather}
+          className="flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#0A0D12]/85 px-2.5 py-1.5 text-slate-200 uppercase"
+        >
+          <Cloud className="h-3.5 w-3.5 text-sky-400" />
+          {WEATHER_PRESETS[weatherPreset].label}
+        </button>
+
+        <button
+          onClick={() => setHangarOpen(true)}
+          className="flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#0A0D12]/85 px-2.5 py-1.5 text-slate-200 uppercase"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+          HANGAR
+        </button>
+
+        <button
           onClick={requestReset}
           className="flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#0A0D12]/85 px-2.5 py-1.5 text-slate-300"
           title="Reset drone (R)"
@@ -120,6 +155,7 @@ export function SimViewport() {
       </div>
 
       <TouchControls />
+      <HangarDrawer open={hangarOpen} onClose={() => setHangarOpen(false)} />
     </div>
   );
 }
