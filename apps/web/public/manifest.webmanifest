@@ -1,0 +1,17 @@
+{
+  "name": "SKYFRAME — Drone Flight Simulator",
+  "short_name": "SKYFRAME",
+  "description": "Browser-based 3D drone flight simulator with Rapier physics, dynamic weather, and dual-device mobile RC link.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0A0D12",
+  "theme_color": "#0A0D12",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
