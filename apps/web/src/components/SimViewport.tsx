@@ -1,12 +1,21 @@
 import { useState } from "react";
 import { Canvas } from "@react-three/fiber";
-import { Camera, Cloud, Power, RotateCcw, SlidersHorizontal } from "lucide-react";
+import {
+  Camera,
+  Cloud,
+  Link2,
+  Power,
+  RotateCcw,
+  SlidersHorizontal,
+} from "lucide-react";
 import { FlightScene } from "../scene/FlightScene";
 import { useFlightInput } from "../input/useFlightInput";
 import { useFlightStore } from "../store/flightStore";
+import { useSessionStore } from "../store/sessionStore";
 import { WEATHER_PRESETS, type WeatherPreset } from "../world/worldData";
 import { TouchControls } from "./TouchControls";
 import { HangarDrawer } from "./HangarDrawer";
+import { LinkModal } from "./LinkModal";
 
 const WEATHER_ORDER: WeatherPreset[] = [
   "clear",
@@ -19,6 +28,7 @@ const WEATHER_ORDER: WeatherPreset[] = [
 export function SimViewport() {
   useFlightInput();
   const [hangarOpen, setHangarOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
 
   const telemetry = useFlightStore((s) => s.telemetry);
   const cameraMode = useFlightStore((s) => s.cameraMode);
@@ -29,6 +39,9 @@ export function SimViewport() {
   const toggleCameraMode = useFlightStore((s) => s.toggleCameraMode);
   const setWeatherPreset = useFlightStore((s) => s.setWeatherPreset);
   const requestReset = useFlightStore((s) => s.requestReset);
+
+  const linkStatus = useSessionStore((s) => s.status);
+  const latencyMs = useSessionStore((s) => s.latencyMs);
 
   const cycleWeather = () => {
     const idx = WEATHER_ORDER.indexOf(weatherPreset);
@@ -141,6 +154,20 @@ export function SimViewport() {
         </button>
 
         <button
+          onClick={() => setLinkOpen(true)}
+          className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 uppercase ${
+            linkStatus === "linked"
+              ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-300"
+              : "border-slate-700/90 bg-[#0A0D12]/85 text-slate-200"
+          }`}
+        >
+          <Link2 className="h-3.5 w-3.5 text-sky-400" />
+          {linkStatus === "linked" && latencyMs !== null
+            ? `${latencyMs}ms`
+            : "LINK"}
+        </button>
+
+        <button
           onClick={requestReset}
           className="flex items-center gap-1 rounded-lg border border-slate-700/90 bg-[#0A0D12]/85 px-2.5 py-1.5 text-slate-300"
           title="Reset drone (R)"
@@ -156,6 +183,7 @@ export function SimViewport() {
 
       <TouchControls />
       <HangarDrawer open={hangarOpen} onClose={() => setHangarOpen(false)} />
+      <LinkModal open={linkOpen} onClose={() => setLinkOpen(false)} />
     </div>
   );
 }
